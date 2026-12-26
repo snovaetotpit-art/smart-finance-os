@@ -47,6 +47,7 @@ export function createRpcRoutes(deps: {
       dbMode: dbHealth.mode,
       dbOk: dbHealth.ok,
       dbError: dbHealth.error,
+      dbErrorDetail: dbHealth.errorDetail,
       tursoHost,
       tursoTokenLen: tok.length,
       tursoTokenJwtParts: tok ? tok.split('.').length : 0,

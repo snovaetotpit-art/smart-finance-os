@@ -26,6 +26,8 @@ export class UserStore {
   private client: Client;
   private initialized = false;
   private dbMode: 'turso' | 'sqlite';
+  private clientUrl: string;
+  private authToken?: string;
 
   constructor(url: string, authToken?: string) {
     this.dbMode = url.startsWith('file:') ? 'sqlite' : 'turso';
@@ -41,19 +43,38 @@ export class UserStore {
       }
     }
     const clientUrl = url.startsWith('libsql://') ? url.replace(/^libsql:\/\//, 'https://') : url;
+    this.clientUrl = clientUrl;
+    this.authToken = authToken || undefined;
     this.client = createClient({
       url: clientUrl,
-      authToken: authToken || undefined
+      authToken: this.authToken
     });
   }
 
-  async healthCheck(): Promise<{ ok: boolean; mode: 'turso' | 'sqlite'; error?: string }> {
+  async healthCheck(): Promise<{ ok: boolean; mode: 'turso' | 'sqlite'; error?: string; errorDetail?: string }> {
     try {
       await this.init();
       await this.client.execute('SELECT 1');
       return { ok: true, mode: this.dbMode };
     } catch (e) {
-      return { ok: false, mode: this.dbMode, error: (e as Error).message };
+      let errorDetail: string | undefined;
+      if (this.dbMode === 'turso' && this.clientUrl.startsWith('https://')) {
+        try {
+          const base = this.clientUrl.replace(/\/+$/, '');
+          const r = await fetch(`${base}/v2/pipeline`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(this.authToken ? { Authorization: `Bearer ${this.authToken}` } : {})
+            },
+            body: JSON.stringify({ requests: [{ type: 'execute', stmt: { sql: 'SELECT 1' } }, { type: 'close' }] })
+          });
+          errorDetail = `HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`;
+        } catch (fe) {
+          errorDetail = `fetch err: ${(fe as Error).message}`;
+        }
+      }
+      return { ok: false, mode: this.dbMode, error: (e as Error).message, errorDetail };
     }
   }
 
