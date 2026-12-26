@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Smart Finance OS — Капитал и Бюджет</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    :root {
+      --bg: #070b14;
+      --card: #101626;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: var(--tg-viewport-stable-height, 100vh);
+      padding-top: max(12px, env(safe-area-inset-top, 12px));
+      padding-bottom: max(28px, env(safe-area-inset-bottom, 24px));
+      -webkit-tap-highlight-color: transparent;
+    }
+    .font-mono-num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 1.25rem; }
+    .tab-btn.active { background: rgba(16, 185, 129, 0.16); color: #34d399; border-color: rgba(16, 185, 129, 0.4); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .donut-seg { cursor: pointer; transition: stroke-width 0.15s ease, opacity 0.15s ease; }
+    .donut-seg:hover { stroke-width: 24; }
+  </style>
+</head>
+<body class="px-3 sm:px-6 max-w-4xl mx-auto">
+  <!-- Onboarding Screen -->
+  <section id="onboarding-view" class="hidden min-h-[80vh] flex items-center justify-center">
+    <div class="card p-7 max-w-md w-full text-center space-y-5">
+      <div class="text-5xl">🔐</div>
+      <h1 class="text-2xl font-extrabold">Smart Finance OS</h1>
+      <p class="text-sm text-slate-400 leading-relaxed">
+        Ваши финансы хранятся <b>только в вашей приватной Google Таблице</b>. На нашем сервере нет ни сумм, ни транзакций.
+      </p>
+      <a id="btn-connect-drive" href="#" target="_blank"
+         class="block w-full py-3.5 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+        🔐 Подключить Google Диск
+      </a>
+      <p id="onboarding-msg" class="text-xs text-slate-500"></p>
+    </div>
+  </section>
+
+  <!-- Main App -->
+  <main id="app-view" class="hidden space-y-4">
+    <!-- Top Header -->
+    <header class="card p-4 flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[11px] font-mono-num uppercase tracking-wider text-emerald-400">Smart Finance OS • Zero-DB</div>
+        <div class="text-2xl sm:text-3xl font-extrabold font-mono-num mt-0.5" id="hero-total">0 ₫</div>
+        <div class="text-xs text-slate-400 font-mono-num mt-0.5" id="hero-sub">≈ 0 ₽ • $0</div>
+      </div>
+      <div class="flex flex-col items-end gap-2">
+        <select id="primary-cur-select" class="bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono-num text-white">
+          <option value="VND">VND (₫)</option>
+          <option value="RUB">RUB (₽)</option>
+          <option value="USD">USD ($)</option>
+          <option value="USDT">USDT</option>
+          <option value="EUR">EUR (€)</option>
+          <option value="AMD">AMD (֏)</option>
+        </select>
+        <span id="sync-badge" class="text-[10px] font-mono-num text-slate-400">Синхронизировано</span>
+      </div>
+    </header>
+
+    <!-- Navigation -->
+    <nav class="flex gap-2 overflow-x-auto no-scrollbar pb-1 text-xs font-mono-num">
+      <button data-tab="overview" class="tab-btn active shrink-0 px-3.5 py-2.5 rounded-xl border border-white/10 text-slate-300">01 Обзор</button>
+      <button data-tab="cashflow" class="tab-btn shrink-0 px-3.5 py-2.5 rounded-xl border border-white/10 text-slate-300">02 Поток & Бюджет</button>
+      <button data-tab="goals" class="tab-btn shrink-0 px-3.5 py-2.5 rounded-xl border border-white/10 text-slate-300">03 Цели</button>
+      <button data-tab="debts" class="tab-btn shrink-0 px-3.5 py-2.5 rounded-xl border border-white/10 text-slate-300">04 Долги</button>
+      <button data-tab="currency" class="tab-btn shrink-0 px-3.5 py-2.5 rounded-xl border border-white/10 text-slate-300">05 Валюта</button>
+    </nav>
+
+    <!-- TAB 01: OVERVIEW -->
+    <section id="tab-overview" class="tab-panel space-y-4">
+      <!-- KPI Row -->
+      <div class="grid grid-cols-2 gap-3">
+        <div class="card p-4 space-y-1">
+          <div class="flex justify-between items-center text-[11px] font-mono-num text-sky-400">
+            <span>Лимит в день</span>
+            <button id="btn-open-horizon" class="underline text-slate-400 hover:text-white">Горизонт</button>
+          </div>
+          <div class="text-xl font-bold font-mono-num" id="kpi-daily-limit">0</div>
+          <div class="text-[11px] text-slate-400" id="kpi-days-left">14 дн.</div>
+        </div>
+        <div class="card p-4 space-y-1">
+          <div class="text-[11px] font-mono-num text-emerald-400">Бесплатные дни</div>
+          <div class="text-xl font-bold font-mono-num" id="kpi-free-streak">0 дн.</div>
+          <div class="text-[11px] text-slate-400" id="kpi-free-14">0 из 14 без трат</div>
+        </div>
+      </div>
+
+      <!-- Limit Overruns Alert -->
+      <div id="overruns-box" class="hidden card p-4 border-rose-500/40 bg-rose-500/10 space-y-2">
+        <div class="text-xs font-bold text-rose-300">⚠️ Превышены месячные лимиты:</div>
+        <div id="overruns-list" class="space-y-1 text-xs font-mono-num text-rose-200"></div>
+      </div>
+
+      <!-- Multi-currency Baskets -->
+      <div class="card p-4 space-y-2">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Кошельки и счета</div>
+        <div id="baskets-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono-num"></div>
+      </div>
+
+      <!-- Donut Chart (%) -->
+      <div class="card p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-mono-num uppercase text-slate-400">Структура (%)</span>
+          <div class="flex gap-1 text-[11px]">
+            <button id="donut-mode-exp" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300">Расходы</button>
+            <button id="donut-mode-inc" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-400">Доходы</button>
+          </div>
+        </div>
+        <div class="flex flex-col sm:flex-row items-center gap-4">
+          <div class="relative w-40 h-40 shrink-0 flex items-center justify-center">
+            <svg id="donut-svg" viewBox="0 0 160 160" class="w-full h-full -rotate-90"></svg>
+            <div class="absolute text-center pointer-events-none">
+              <div class="text-[10px] text-slate-400 font-mono-num">Всего</div>
+              <div id="donut-total" class="text-xs font-bold font-mono-num">0</div>
+            </div>
+          </div>
+          <div class="flex-1 w-full space-y-2">
+            <div id="donut-selected" class="p-2.5 rounded-xl bg-slate-900/70 border border-white/5 text-xs">Нажмите на сектор диаграммы</div>
+            <div id="donut-legend" class="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Free Days Calendar (14d) -->
+      <div class="card p-4 space-y-2">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Календарь трат (14 дней)</div>
+        <div id="free-calendar" class="grid grid-cols-7 gap-1.5 text-center text-[10px] font-mono-num"></div>
+      </div>
+
+      <!-- Quick Operation & Balance -->
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">+ Быстрая операция / Баланс</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <select id="tx-kind" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-white">
+            <option value="expense">Расход (-)</option>
+            <option value="income">Доход (+)</option>
+            <option value="balance_set">Задать баланс</option>
+          </select>
+          <input id="tx-amount" type="number" inputmode="decimal" placeholder="Сумма" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-white">
+          <select id="tx-currency" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-white">
+            <option value="VND">VND (₫)</option>
+            <option value="RUB">RUB (₽)</option>
+            <option value="USD">USD ($)</option>
+            <option value="USDT">USDT</option>
+            <option value="EUR">EUR (€)</option>
+            <option value="AMD">AMD (֏)</option>
+          </select>
+          <input id="tx-category" type="text" placeholder="Категория (Еда)" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-white">
+        </div>
+        <div class="flex gap-2">
+          <input id="tx-comment" type="text" placeholder="Комментарий" class="flex-1 bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white">
+          <button id="btn-submit-tx" class="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs shrink-0">Сохранить</button>
+        </div>
+      </div>
+
+      <!-- Transactions Feed -->
+      <div class="card p-4 space-y-2">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-mono-num uppercase text-slate-400">Последние операции</span>
+          <button id="btn-undo-last" class="text-[11px] font-mono-num text-amber-400 hover:underline">↩️ Отменить последнюю</button>
+        </div>
+        <div id="tx-feed" class="divide-y divide-white/5 text-xs"></div>
+      </div>
+    </section>
+
+    <!-- TAB 02: CASHFLOW & BUDGET -->
+    <section id="tab-cashflow" class="tab-panel hidden space-y-4">
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Модель бюджета</div>
+        <select id="budget-model-select" class="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white">
+          <option value="70/20/10">70 / 20 / 10 (Сбалансированная)</option>
+          <option value="50/30/20">50 / 30 / 20 (Элизабет Уоррен)</option>
+          <option value="60/20/20">60 / 20 / 20 (Устойчивый рост)</option>
+          <option value="80/20">80 / 20 (Сначала заплати себе)</option>
+          <option value="jars">6 кувшинов (Т. Харв Экер)</option>
+        </select>
+        <div id="budget-alloc-preview" class="space-y-1 text-xs font-mono-num"></div>
+      </div>
+
+      <div class="card p-4 space-y-3">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-mono-num uppercase text-slate-400">Регулируемый денежный поток</span>
+          <span id="cf-surplus" class="text-xs font-mono-num text-emerald-400">Профицит: 0</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <select id="cf-kind" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+            <option value="income">Доход</option>
+            <option value="expense_fixed">Фикс. расход</option>
+            <option value="expense_flex">Гибкий расход</option>
+          </select>
+          <input id="cf-title" type="text" placeholder="Название" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+          <input id="cf-amount" type="number" placeholder="Сумма" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+          <input id="cf-day" type="number" min="1" max="31" value="1" placeholder="День" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+          <button id="btn-add-cf" class="rounded-xl bg-sky-500 text-slate-950 font-bold py-2 px-3">Добавить</button>
+        </div>
+        <div id="cf-list" class="space-y-1.5 text-xs"></div>
+      </div>
+
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Лимиты по категориям</div>
+        <div class="flex gap-2 text-xs">
+          <input id="lim-cat" type="text" placeholder="Категория" class="flex-1 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white">
+          <input id="lim-val" type="number" placeholder="Лимит в мес" class="w-32 bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white">
+          <button id="btn-save-limit" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold">OK</button>
+        </div>
+        <div id="limits-list" class="space-y-1 text-xs font-mono-num"></div>
+      </div>
+    </section>
+
+    <!-- TAB 03: GOALS -->
+    <section id="tab-goals" class="tab-panel hidden space-y-4">
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Новая финансовая цель</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <input id="goal-name" type="text" placeholder="Название цели" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white">
+          <input id="goal-target" type="number" placeholder="Целевая сумма" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white">
+          <select id="goal-cur" class="bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white">
+            <option value="USD">USD ($)</option><option value="EUR">EUR (€)</option><option value="RUB">RUB (₽)</option><option value="VND">VND (₫)</option><option value="AMD">AMD (֏)</option>
+          </select>
+          <button id="btn-add-goal" class="rounded-xl bg-emerald-500 text-slate-950 font-bold py-2 px-3">Создать</button>
+        </div>
+      </div>
+      <div id="goals-list" class="space-y-3"></div>
+    </section>
+
+    <!-- TAB 04: DEBTS -->
+    <section id="tab-debts" class="tab-panel hidden space-y-4">
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Добавить долг / заём</div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <select id="debt-type" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+            <option value="borrow">Я должен</option>
+            <option value="lend">Мне должны</option>
+          </select>
+          <input id="debt-person" type="text" placeholder="Контрагент" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+          <input id="debt-amount" type="number" placeholder="Сумма" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+          <select id="debt-cur" class="bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-white">
+            <option value="VND">VND</option><option value="RUB">RUB</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="AMD">AMD</option>
+          </select>
+          <button id="btn-add-debt" class="rounded-xl bg-amber-400 text-slate-950 font-bold py-2 px-3">Добавить</button>
+        </div>
+      </div>
+      <div id="debts-list" class="space-y-2.5"></div>
+    </section>
+
+    <!-- TAB 05: CURRENCY -->
+    <section id="tab-currency" class="tab-panel hidden space-y-4">
+      <div class="card p-4 space-y-3">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Конвертер (6 валют)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono-num">
+          <div><label class="text-[10px] text-slate-400">RUB (₽)</label><input data-conv="RUB" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+          <div><label class="text-[10px] text-slate-400">VND (₫)</label><input data-conv="VND" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+          <div><label class="text-[10px] text-slate-400">USD ($)</label><input data-conv="USD" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+          <div><label class="text-[10px] text-slate-400">USDT</label><input data-conv="USDT" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+          <div><label class="text-[10px] text-slate-400">EUR (€)</label><input data-conv="EUR" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+          <div><label class="text-[10px] text-slate-400">AMD (֏)</label><input data-conv="AMD" type="number" class="conv-inp w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-white"></div>
+        </div>
+      </div>
+      <div class="card p-4 space-y-2">
+        <div class="text-xs font-mono-num uppercase text-slate-400">Курсы к 1 USD</div>
+        <div id="rates-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono-num"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Horizon Modal -->
+  <div id="horizon-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+    <div class="card p-5 max-w-sm w-full space-y-3">
+      <div class="text-sm font-bold">Целевая дата горизонта баланса</div>
+      <input id="horizon-date-inp" type="date" class="w-full bg-slate-900 border border-white/10 rounded-xl px-3 py-2 text-sm text-white">
+      <div class="flex justify-end gap-2 text-xs">
+        <button id="btn-close-horizon" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-300">Отмена</button>
+        <button id="btn-save-horizon" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

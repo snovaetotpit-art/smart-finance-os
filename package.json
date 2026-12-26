@@ -1,0 +1,23 @@
+{
+  "name": "smart-finance-os",
+  "version": "1.0.0",
+  "description": "Zero-Financial-Data Telegram Finance OS with Google OAuth (drive.file), Google Sheets ledger, Gemini AI voice/receipt parsing, and Mini App dashboard.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "@libsql/client": "^0.14.0",
+    "hono": "^4.6.16"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

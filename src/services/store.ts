@@ -1,0 +1,249 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createClient, type Client } from '@libsql/client';
+
+/**
+ * Zero-Financial-Data UserStore:
+ * Stores ONLY user bindings (tg_id, spreadsheet_id, encrypted Google OAuth tokens,
+ * primary_currency, tariff) + ephemeral oauth_states & dedup_keys.
+ * Never stores transactions, balances, debts, accounts, or goals.
+ */
+export interface UserRecord {
+  tg_id: string;
+  username: string;
+  first_name: string;
+  spreadsheet_id: string | null;
+  enc_refresh_token: string | null;
+  enc_access_token: string | null;
+  token_expires_at: number;
+  primary_currency: string;
+  tariff: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export class UserStore {
+  private client: Client;
+  private initialized = false;
+
+  constructor(url: string, authToken?: string) {
+    if (url.startsWith('file:')) {
+      const filePath = url.slice('file:'.length);
+      const dir = path.dirname(filePath);
+      if (dir && dir !== '.') {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+    }
+    this.client = createClient({
+      url,
+      authToken: authToken || undefined
+    });
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    await this.client.execute(`
+      CREATE TABLE IF NOT EXISTS users (
+        tg_id TEXT PRIMARY KEY,
+        username TEXT NOT NULL DEFAULT '',
+        first_name TEXT NOT NULL DEFAULT '',
+        spreadsheet_id TEXT,
+        enc_refresh_token TEXT,
+        enc_access_token TEXT,
+        token_expires_at INTEGER NOT NULL DEFAULT 0,
+        primary_currency TEXT NOT NULL DEFAULT 'VND',
+        tariff TEXT NOT NULL DEFAULT 'free',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+    await this.client.execute(`
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state TEXT PRIMARY KEY,
+        tg_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    `);
+    await this.client.execute(`
+      CREATE TABLE IF NOT EXISTS dedup_keys (
+        key TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      )
+    `);
+    this.initialized = true;
+  }
+
+  private mapUser(row: Record<string, unknown>): UserRecord {
+    return {
+      tg_id: String(row.tg_id),
+      username: String(row.username || ''),
+      first_name: String(row.first_name || ''),
+      spreadsheet_id: row.spreadsheet_id ? String(row.spreadsheet_id) : null,
+      enc_refresh_token: row.enc_refresh_token ? String(row.enc_refresh_token) : null,
+      enc_access_token: row.enc_access_token ? String(row.enc_access_token) : null,
+      token_expires_at: Number(row.token_expires_at || 0),
+      primary_currency: String(row.primary_currency || 'VND'),
+      tariff: String(row.tariff || 'free'),
+      created_at: String(row.created_at || ''),
+      updated_at: String(row.updated_at || '')
+    };
+  }
+
+  async getUser(tgId: string): Promise<UserRecord | null> {
+    await this.init();
+    const res = await this.client.execute({
+      sql: 'SELECT * FROM users WHERE tg_id = ?',
+      args: [String(tgId)]
+    });
+    if (!res.rows.length) return null;
+    return this.mapUser(res.rows[0] as unknown as Record<string, unknown>);
+  }
+
+  async upsertUser(tgId: string, username = '', firstName = '', adminId = ''): Promise<UserRecord> {
+    await this.init();
+    const now = new Date().toISOString();
+    const tariff = adminId && String(tgId) === String(adminId) ? 'admin' : 'free';
+    await this.client.execute({
+      sql: `
+        INSERT INTO users (tg_id, username, first_name, tariff, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(tg_id) DO UPDATE SET
+          username = CASE WHEN excluded.username != '' THEN excluded.username ELSE users.username END,
+          first_name = CASE WHEN excluded.first_name != '' THEN excluded.first_name ELSE users.first_name END,
+          updated_at = excluded.updated_at
+      `,
+      args: [String(tgId), username, firstName, tariff, now, now]
+    });
+    const user = await this.getUser(tgId);
+    if (!user) throw new Error('Failed to upsert user');
+    return user;
+  }
+
+  async setUserTokens(
+    tgId: string,
+    encRefreshToken: string | null,
+    encAccessToken: string,
+    tokenExpiresAt: number
+  ): Promise<void> {
+    await this.init();
+    const now = new Date().toISOString();
+    await this.client.execute({
+      sql: `
+        UPDATE users SET
+          enc_refresh_token = COALESCE(?, enc_refresh_token),
+          enc_access_token = ?,
+          token_expires_at = ?,
+          updated_at = ?
+        WHERE tg_id = ?
+      `,
+      args: [encRefreshToken, encAccessToken, tokenExpiresAt, now, String(tgId)]
+    });
+  }
+
+  async clearUserTokens(tgId: string): Promise<void> {
+    await this.init();
+    const now = new Date().toISOString();
+    await this.client.execute({
+      sql: `
+        UPDATE users SET
+          enc_refresh_token = NULL,
+          enc_access_token = NULL,
+          token_expires_at = 0,
+          updated_at = ?
+        WHERE tg_id = ?
+      `,
+      args: [now, String(tgId)]
+    });
+  }
+
+  async setUserSpreadsheet(tgId: string, spreadsheetId: string): Promise<void> {
+    await this.init();
+    const now = new Date().toISOString();
+    await this.client.execute({
+      sql: 'UPDATE users SET spreadsheet_id = ?, updated_at = ? WHERE tg_id = ?',
+      args: [spreadsheetId, now, String(tgId)]
+    });
+  }
+
+  async setUserCurrency(tgId: string, currency: string): Promise<void> {
+    await this.init();
+    const now = new Date().toISOString();
+    await this.client.execute({
+      sql: 'UPDATE users SET primary_currency = ?, updated_at = ? WHERE tg_id = ?',
+      args: [currency.toUpperCase(), now, String(tgId)]
+    });
+  }
+
+  async setUserTariff(tgId: string, tariff: string): Promise<void> {
+    await this.init();
+    const now = new Date().toISOString();
+    await this.client.execute({
+      sql: 'UPDATE users SET tariff = ?, updated_at = ? WHERE tg_id = ?',
+      args: [tariff, now, String(tgId)]
+    });
+  }
+
+  async listUsers(): Promise<UserRecord[]> {
+    await this.init();
+    const res = await this.client.execute('SELECT * FROM users ORDER BY created_at DESC');
+    return res.rows.map((r) => this.mapUser(r as unknown as Record<string, unknown>));
+  }
+
+  async findUserByQuery(query: string): Promise<UserRecord | null> {
+    await this.init();
+    const clean = query.trim().replace(/^@/, '');
+    if (!clean) return null;
+    const byId = await this.getUser(clean);
+    if (byId) return byId;
+    const res = await this.client.execute({
+      sql: 'SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1',
+      args: [clean]
+    });
+    if (!res.rows.length) return null;
+    return this.mapUser(res.rows[0] as unknown as Record<string, unknown>);
+  }
+
+  async saveOAuthState(state: string, tgId: string, ttlSec = 600): Promise<void> {
+    await this.init();
+    const expiresAt = Math.floor(Date.now() / 1000) + ttlSec;
+    await this.client.execute({
+      sql: 'INSERT OR REPLACE INTO oauth_states (state, tg_id, expires_at) VALUES (?, ?, ?)',
+      args: [state, String(tgId), expiresAt]
+    });
+  }
+
+  async popOAuthState(state: string): Promise<string | null> {
+    await this.init();
+    const now = Math.floor(Date.now() / 1000);
+    const res = await this.client.execute({
+      sql: 'SELECT tg_id, expires_at FROM oauth_states WHERE state = ?',
+      args: [state]
+    });
+    await this.client.execute({ sql: 'DELETE FROM oauth_states WHERE state = ?', args: [state] });
+    if (!res.rows.length) return null;
+    const row = res.rows[0] as unknown as { tg_id: string; expires_at: number };
+    if (Number(row.expires_at) < now) return null;
+    return String(row.tg_id);
+  }
+
+  /**
+   * Returns true if the key was newly claimed (not a duplicate); false if already exists and unexpired.
+   */
+  async claimDedupKey(key: string, ttlSec: number): Promise<boolean> {
+    await this.init();
+    const now = Math.floor(Date.now() / 1000);
+    await this.client.execute({
+      sql: 'DELETE FROM dedup_keys WHERE expires_at <= ?',
+      args: [now]
+    });
+    const res = await this.client.execute({
+      sql: 'INSERT OR IGNORE INTO dedup_keys (key, expires_at) VALUES (?, ?)',
+      args: [key, now + ttlSec]
+    });
+    return (res.rowsAffected || 0) > 0;
+  }
+
+  async close(): Promise<void> {
+    this.client.close();
+  }
+}
