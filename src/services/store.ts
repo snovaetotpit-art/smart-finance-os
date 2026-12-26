@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createClient, type Client } from '@libsql/client';
+import { createClient } from '@libsql/client';
 
 /**
  * Zero-Financial-Data UserStore:
@@ -22,14 +22,136 @@ export interface UserRecord {
   updated_at: string;
 }
 
+export interface DbQueryResult {
+  rows: Array<Record<string, unknown>>;
+  rowsAffected: number;
+}
+
+export interface DbClientLike {
+  execute(input: string | { sql: string; args?: unknown[] }): Promise<DbQueryResult>;
+  executeMultiple?(sql: string): Promise<void>;
+  close(): void;
+}
+
+interface HranaValue {
+  type: 'null' | 'integer' | 'float' | 'text' | 'blob';
+  value?: string | number;
+}
+
+function encodeHranaArg(v: unknown): HranaValue {
+  if (v === null || v === undefined) return { type: 'null' };
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return { type: 'integer', value: String(v) };
+    return { type: 'float', value: v };
+  }
+  if (typeof v === 'boolean') return { type: 'integer', value: v ? '1' : '0' };
+  return { type: 'text', value: String(v) };
+}
+
+function decodeHranaVal(cell: HranaValue | undefined): unknown {
+  if (!cell || cell.type === 'null') return null;
+  if (cell.type === 'integer' || cell.type === 'float') return Number(cell.value);
+  if (cell.type === 'text') return String(cell.value ?? '');
+  return cell.value ?? null;
+}
+
+export class TursoHttpClient implements DbClientLike {
+  private endpoint: string;
+  private authToken?: string;
+  private fetchImpl: typeof fetch;
+
+  constructor(baseUrl: string, authToken?: string, fetchImpl: typeof fetch = fetch) {
+    this.endpoint = `${baseUrl.replace(/\/+$/, '')}/v2/pipeline`;
+    this.authToken = authToken || undefined;
+    this.fetchImpl = fetchImpl;
+  }
+
+  private async postPipeline(requests: Array<Record<string, unknown>>) {
+    const res = await this.fetchImpl(this.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.authToken ? { Authorization: `Bearer ${this.authToken}` } : {})
+      },
+      body: JSON.stringify({ requests: [...requests, { type: 'close' }] })
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Turso HTTP ${res.status}: ${body.slice(0, 200)}`);
+    }
+    const json = (await res.json()) as {
+      results?: Array<{
+        type: 'ok' | 'error';
+        error?: { message?: string };
+        response?: {
+          result?: {
+            cols?: Array<{ name: string }>;
+            rows?: HranaValue[][];
+            affected_row_count?: number;
+          };
+        };
+      }>;
+    };
+    return json.results || [];
+  }
+
+  async execute(input: string | { sql: string; args?: unknown[] }): Promise<DbQueryResult> {
+    const sql = typeof input === 'string' ? input : input.sql;
+    const args = typeof input === 'string' ? [] : input.args || [];
+    const results = await this.postPipeline([
+      {
+        type: 'execute',
+        stmt: { sql, args: args.map(encodeHranaArg) }
+      }
+    ]);
+    const first = results[0];
+    if (!first) return { rows: [], rowsAffected: 0 };
+    if (first.type === 'error') {
+      throw new Error(first.error?.message || 'Turso execute error');
+    }
+    const resObj = first.response?.result;
+    const cols = resObj?.cols || [];
+    const rawRows = resObj?.rows || [];
+    const rows = rawRows.map((r) => {
+      const obj: Record<string, unknown> = {};
+      for (let i = 0; i < cols.length; i++) {
+        obj[cols[i].name] = decodeHranaVal(r[i]);
+      }
+      return obj;
+    });
+    return {
+      rows,
+      rowsAffected: Number(resObj?.affected_row_count || 0)
+    };
+  }
+
+  async executeMultiple(sql: string): Promise<void> {
+    const stmts = sql
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!stmts.length) return;
+    const results = await this.postPipeline(
+      stmts.map((s) => ({ type: 'execute', stmt: { sql: s, args: [] } }))
+    );
+    for (const r of results) {
+      if (r.type === 'error') {
+        throw new Error(r.error?.message || 'Turso executeMultiple error');
+      }
+    }
+  }
+
+  close(): void {
+    // Stateless HTTP client
+  }
+}
+
 export class UserStore {
-  private client: Client;
+  private client: DbClientLike;
   private initialized = false;
   private dbMode: 'turso' | 'sqlite';
-  private clientUrl: string;
-  private authToken?: string;
 
-  constructor(url: string, authToken?: string) {
+  constructor(url: string, authToken?: string, fetchImpl: typeof fetch = fetch) {
     this.dbMode = url.startsWith('file:') ? 'sqlite' : 'turso';
     if (url.startsWith('file:')) {
       const filePath = url.slice('file:'.length);
@@ -41,40 +163,20 @@ export class UserStore {
           // Ignore mkdir error on read-only FS; libSQL open will report if unwritable
         }
       }
+      this.client = createClient({ url }) as unknown as DbClientLike;
+    } else {
+      const httpUrl = url.startsWith('libsql://') ? url.replace(/^libsql:\/\//, 'https://') : url;
+      this.client = new TursoHttpClient(httpUrl, authToken, fetchImpl);
     }
-    const clientUrl = url.startsWith('libsql://') ? url.replace(/^libsql:\/\//, 'https://') : url;
-    this.clientUrl = clientUrl;
-    this.authToken = authToken || undefined;
-    this.client = createClient({
-      url: clientUrl,
-      authToken: this.authToken
-    });
   }
 
-  async healthCheck(): Promise<{ ok: boolean; mode: 'turso' | 'sqlite'; error?: string; errorDetail?: string }> {
+  async healthCheck(): Promise<{ ok: boolean; mode: 'turso' | 'sqlite'; error?: string }> {
     try {
       await this.init();
       await this.client.execute('SELECT 1');
       return { ok: true, mode: this.dbMode };
     } catch (e) {
-      let errorDetail: string | undefined;
-      if (this.dbMode === 'turso' && this.clientUrl.startsWith('https://')) {
-        try {
-          const base = this.clientUrl.replace(/\/+$/, '');
-          const r = await fetch(`${base}/v2/pipeline`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(this.authToken ? { Authorization: `Bearer ${this.authToken}` } : {})
-            },
-            body: JSON.stringify({ requests: [{ type: 'execute', stmt: { sql: 'SELECT 1' } }, { type: 'close' }] })
-          });
-          errorDetail = `HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`;
-        } catch (fe) {
-          errorDetail = `fetch err: ${(fe as Error).message}`;
-        }
-      }
-      return { ok: false, mode: this.dbMode, error: (e as Error).message, errorDetail };
+      return { ok: false, mode: this.dbMode, error: (e as Error).message };
     }
   }
 

@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import type { AppConfig } from '../config.js';
 import { validateTelegramInitData } from '../core/crypto.js';
@@ -27,31 +26,13 @@ export function createRpcRoutes(deps: {
 
   app.get('/health', async (c) => {
     const dbHealth = await deps.store.healthCheck();
-    const rawUrl = deps.config.tursoDatabaseUrl || '';
-    let tursoHost = '';
-    if (rawUrl.startsWith('libsql://') || rawUrl.startsWith('https://')) {
-      try {
-        tursoHost = new URL(rawUrl.replace(/^libsql:\/\//, 'https://')).host;
-      } catch {
-        tursoHost = 'invalid-url';
-      }
-    }
-    const tok = deps.config.tursoAuthToken || '';
-    const tursoTokenSha8 = tok
-      ? crypto.createHash('sha256').update(tok).digest('hex').slice(0, 8)
-      : '';
     return c.json({
       ok: dbHealth.ok,
       service: 'smart-finance-os',
       zeroFinancialDataDb: true,
       dbMode: dbHealth.mode,
       dbOk: dbHealth.ok,
-      dbError: dbHealth.error,
-      dbErrorDetail: dbHealth.errorDetail,
-      tursoHost,
-      tursoTokenLen: tok.length,
-      tursoTokenJwtParts: tok ? tok.split('.').length : 0,
-      tursoTokenSha8,
+      ...(dbHealth.error ? { dbError: dbHealth.error } : {}),
       googleOAuthConfigured: Boolean(deps.config.googleClientId && deps.config.googleClientSecret),
       ts: new Date().toISOString()
     });
