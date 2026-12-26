@@ -5,7 +5,7 @@ import { constantTimeEqual, encryptToken, signHmacHex } from '../core/crypto.js'
 import { buildGoogleAuthUrl, exchangeCodeForTokens } from '../services/google-oauth.js';
 import { createUserSpreadsheet } from '../services/google-sheets.js';
 import type { UserStore } from '../services/store.js';
-import { tgApi, tgSendMessage } from '../services/telegram.js';
+import { escHtml, tgApi, tgSendMessage } from '../services/telegram.js';
 
 export function createAuthRoutes(deps: {
   config: AppConfig;
@@ -34,7 +34,7 @@ export function createAuthRoutes(deps: {
   app.get('/google/callback', async (c) => {
     const err = c.req.query('error');
     if (err) {
-      return c.html(`<h3>Авторизация отменена: ${err}</h3>`, 400);
+      return c.html(`<h3>Авторизация отменена: ${escHtml(err)}</h3>`, 400);
     }
     const code = String(c.req.query('code') || '').trim();
     const state = String(c.req.query('state') || '').trim();
@@ -114,7 +114,7 @@ export function createAuthRoutes(deps: {
 </body>
 </html>`);
     } catch (e) {
-      return c.html(`<h3>Ошибка OAuth: ${(e as Error).message}</h3>`, 500);
+      return c.html(`<h3>Ошибка OAuth: ${escHtml((e as Error).message)}</h3>`, 500);
     }
   });
 

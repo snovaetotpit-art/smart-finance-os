@@ -368,6 +368,28 @@ async function handleMessage(
     return;
   }
 
+  if (cmd === '/goals') {
+    await tgSendMessage(
+      chatId,
+      '🎯 <b>Финансовые цели и Копилка</b>\nОтправьте <code>Отложил 15000 драм на отпуск</code> или откройте Дашборд для управления целями.',
+      config.botToken,
+      dashKb,
+      fetchImpl
+    );
+    return;
+  }
+
+  if (cmd === '/debts') {
+    await tgSendMessage(
+      chatId,
+      '🤝 <b>Учет долгов и займов</b>\nПримеры:\n• <code>Занял Саше 50 евро</code>\n• <code>Вернул долг Питу 10к</code>',
+      config.botToken,
+      dashKb,
+      fetchImpl
+    );
+    return;
+  }
+
   if (cmd === '/undo') {
     try {
       const token = await getValidAccessToken(uid, store, config, fetchImpl);
@@ -396,7 +418,7 @@ async function handleMessage(
   if (cmd === '/setbalance') {
     const arg = text.replace(/^\/\S+\s*/, '').trim();
     const q = tryQuickParse(`Текущий баланс ${arg}`, normalizeCurrencyCode(user.primary_currency, 'VND'));
-    if (!q || q.type !== 'balance_set' || !q.amount) {
+    if (!q || q.type !== 'balance_set' || q.amount === undefined || q.amount < 0) {
       await tgSendMessage(chatId, '💼 Пример: <code>/setbalance 10000000 VND</code> или <code>/setbalance 500 EUR</code>', config.botToken, undefined, fetchImpl);
       return;
     }
