@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { AppConfig } from '../config.js';
 import { BUDGET_MODELS, calculateIncomeAllocation } from '../core/budget.js';
 import { signHmacHex } from '../core/crypto.js';
-import { formatMoney, normalizeCurrencyCode } from '../core/currencies.js';
+import { convertCurrency, formatMoney, normalizeCurrencyCode } from '../core/currencies.js';
 import { buildQuickExpenseFallback, tryQuickParse, type ParsedOperation } from '../core/parser.js';
 import { callGeminiJson, parseVoiceWithCascade } from './gemini.js';
 import { GoogleReauthRequiredError, getValidAccessToken } from './google-oauth.js';
@@ -48,7 +48,11 @@ export async function tgApi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+    const json = (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+    if (!json.ok) {
+      console.error(`[tgApi] ${method} failed:`, json.description || res.status);
+    }
+    return json;
   } catch (e) {
     return { ok: false, description: (e as Error).message };
   }
@@ -512,7 +516,21 @@ async function handleMessage(
         comment: parsed.comment || 'Установка баланса',
         source: isVoice ? 'Telegram Voice' : 'Telegram'
       }, fetchImpl);
-      await tgSendMessage(chatId, `✅ Баланс ${cur} установлен: <b>${formatMoney(res.newBalance, cur)}</b>`, config.botToken, dashKb, fetchImpl);
+      let limitLine = '';
+      try {
+        const st = await loadDashboardState(token, user.spreadsheet_id, cur, fetchImpl);
+        limitLine = `\n⏳ Лимит в день (${st.horizon.daysLeft} дн.): <b>${formatMoney(st.horizon.dailyLimit, st.primaryCurrency)}/день</b>`;
+      } catch {
+        // Optional horizon info
+      }
+      const voiceHdr = isVoice && transcript ? `🎙 <i>«${escHtml(transcript)}»</i>\n\n` : '';
+      await tgSendMessage(
+        chatId,
+        `${voiceHdr}✅ <b>Баланс ${cur} установлен:</b> <b>${formatMoney(res.newBalance, cur)}</b>${limitLine}`,
+        config.botToken,
+        dashKb,
+        fetchImpl
+      );
       return;
     }
 
@@ -530,16 +548,35 @@ async function handleMessage(
       }, fetchImpl);
       const kb = {
         inline_keyboard: [
-          [{ text: '🗑 Отменить', callback_data: `undo_tx:${res.txId}` }, { text: '📊 Дашборд', web_app: { url: config.appBaseUrl } }]
+          [{ text: '🗑 Отменить запись', callback_data: `undo_tx:${res.txId}` }, { text: '📊 Дашборд', web_app: { url: config.appBaseUrl } }]
         ]
       };
+      let st: Awaited<ReturnType<typeof loadDashboardState>> | null = null;
+      try {
+        st = await loadDashboardState(token, user.spreadsheet_id, cur, fetchImpl);
+      } catch {
+        // Fallback without horizon if dashboard load fails
+      }
+      const eqCur = st && st.primaryCurrency !== cur ? st.primaryCurrency : (cur === 'USD' ? 'RUB' : 'USD');
+      const eqVal = st ? convertCurrency(amount, cur, eqCur, st.rates) : 0;
+      const eqText = st && eqVal > 0 ? ` (~${formatMoney(eqVal, eqCur)})` : '';
+      const limitLine = st
+        ? `\n⏳ Лимит в день (${st.horizon.daysLeft} дн.): <b>${formatMoney(st.horizon.dailyLimit, st.primaryCurrency)}/день</b>`
+        : '';
+      const voiceHdr = isVoice && transcript ? `🎙 <i>«${escHtml(transcript)}»</i>\n\n` : '';
+
       if (kind === 'income') {
-        const st = await loadDashboardState(token, user.spreadsheet_id, cur, fetchImpl);
-        const alloc = calculateIncomeAllocation(amount, cur, st.budgetModel);
+        const alloc = calculateIncomeAllocation(amount, cur, st?.budgetModel || '70/20/10');
         const allocLines = alloc.allocations.map((a) => `• ${a.icon} ${escHtml(a.category)}: <b>${a.formatted}</b> (${a.pct}%)`).join('\n');
         await tgSendMessage(
           chatId,
-          `💰 <b>Доход: +${formatMoney(amount, cur)}</b>\n🏷 ${escHtml(cat)}\n💼 Баланс ${cur}: <b>${formatMoney(res.newBalance, cur)}</b>\n━━━━━━━━━━━━━━━━━━\n${allocLines}`,
+          `${voiceHdr}🟢 <b>Пополнение баланса записано</b> [запись #${escHtml(res.txId)}]\n` +
+          `💰 Сумма: <b>+${formatMoney(amount, cur)}</b>${eqText}\n` +
+          `📂 Категория: <b>${escHtml(cat)}</b>\n` +
+          `📝 Описание: ${escHtml(comment)}\n` +
+          `━━━━━━━━━━━━━━━━━━\n` +
+          `💵 Баланс (${cur}): <b>${formatMoney(res.newBalance, cur)}</b>${limitLine}\n` +
+          `━━━━━━━━━━━━━━━━━━\n${allocLines}`,
           config.botToken,
           kb,
           fetchImpl
@@ -547,12 +584,29 @@ async function handleMessage(
       } else {
         await tgSendMessage(
           chatId,
-          `✅ <b>Расход: -${formatMoney(amount, cur)}</b>\n🏷 ${escHtml(cat)} • <i>${escHtml(comment)}</i>\n💼 Баланс ${cur}: <b>${formatMoney(res.newBalance, cur)}</b>`,
+          `${voiceHdr}✅ <b>Записано</b> [запись #${escHtml(res.txId)}]\n` +
+          `📂 Категория: <b>${escHtml(cat)}</b>\n` +
+          `💸 Сумма: <b>-${formatMoney(amount, cur)}</b>${eqText}\n` +
+          `📝 Описание: ${escHtml(comment)}\n` +
+          `━━━━━━━━━━━━━━━━━━\n` +
+          `💰 На руках (${cur}): <b>${formatMoney(res.newBalance, cur)}</b>${limitLine}`,
           config.botToken,
           kb,
           fetchImpl
         );
       }
+      return;
+    }
+
+    if (parsed.type === 'exchange') {
+      const voiceHdr = isVoice && transcript ? `🎙 <i>«${escHtml(transcript)}»</i>\n\n` : '';
+      await tgSendMessage(
+        chatId,
+        `${voiceHdr}💱 Операция обмена распознана. Для точного учёта мультивалютных счетов используй дашборд или укажи расход/пополнение в нужной валюте.`,
+        config.botToken,
+        dashKb,
+        fetchImpl
+      );
       return;
     }
 
