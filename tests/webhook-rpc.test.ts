@@ -118,6 +118,10 @@ test('E2E webhook + OAuth drive.file + voice STT + 60s dedup + /undo + RPC initD
   // 1. Health & Webhook secret guard
   const hRes = await app.request('/api/health');
   assert.equal(hRes.status, 200);
+  const hJson = (await hRes.json()) as { dbOk: boolean; dbMode: string; googleOAuthConfigured: boolean };
+  assert.equal(hJson.dbOk, true);
+  assert.equal(hJson.dbMode, 'sqlite');
+  assert.equal(hJson.googleOAuthConfigured, true);
   const badWh = await app.request('/api/telegram/webhook', { method: 'POST', body: '{}' });
   assert.equal(badWh.status, 401);
 
@@ -192,6 +196,22 @@ test('E2E webhook + OAuth drive.file + voice STT + 60s dedup + /undo + RPC initD
     })
   });
   assert.equal(sheets.Transactions[1][11], 'deleted');
+
+  // 8. DB error in upsertUser returns JSON 500 (not raw Internal Server Error)
+  const origUpsert = store.upsertUser.bind(store);
+  store.upsertUser = async () => {
+    throw new Error('EROFS simulated');
+  };
+  const errRpc = await app.request('/api/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-telegram-init-data': initData },
+    body: JSON.stringify({ action: 'get_dashboard' })
+  });
+  assert.equal(errRpc.status, 500);
+  const errJson = (await errRpc.json()) as { success: boolean; error: string };
+  assert.equal(errJson.success, false);
+  assert.match(errJson.error, /EROFS simulated/);
+  store.upsertUser = origUpsert;
 
   await store.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });

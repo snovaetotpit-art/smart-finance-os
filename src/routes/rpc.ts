@@ -24,11 +24,16 @@ export function createRpcRoutes(deps: {
   const app = new Hono();
   const fetchImpl = deps.fetchImpl || fetch;
 
-  app.get('/health', (c) => {
+  app.get('/health', async (c) => {
+    const dbHealth = await deps.store.healthCheck();
     return c.json({
-      ok: true,
+      ok: dbHealth.ok,
       service: 'smart-finance-os',
       zeroFinancialDataDb: true,
+      dbMode: dbHealth.mode,
+      dbOk: dbHealth.ok,
+      dbError: dbHealth.error,
+      googleOAuthConfigured: Boolean(deps.config.googleClientId && deps.config.googleClientSecret),
       ts: new Date().toISOString()
     });
   });
@@ -42,26 +47,27 @@ export function createRpcRoutes(deps: {
     }
 
     const tgUser = auth.user;
-    const user = await deps.store.upsertUser(
-      tgUser.tg_id,
-      tgUser.username,
-      tgUser.first_name,
-      deps.config.adminTelegramId
-    );
     const action = String(body.action || 'get_dashboard').trim();
 
-    if (!user.spreadsheet_id || !user.enc_refresh_token) {
-      return c.json({
-        success: true,
-        data: {
-          connected: false,
-          authUrl: makeOAuthStartUrl(user.tg_id, deps.config),
-          user: { tg_id: user.tg_id, first_name: user.first_name, username: user.username }
-        }
-      });
-    }
-
     try {
+      const user = await deps.store.upsertUser(
+        tgUser.tg_id,
+        tgUser.username,
+        tgUser.first_name,
+        deps.config.adminTelegramId
+      );
+
+      if (!user.spreadsheet_id || !user.enc_refresh_token) {
+        return c.json({
+          success: true,
+          data: {
+            connected: false,
+            authUrl: makeOAuthStartUrl(tgUser.tg_id, deps.config),
+            user: { tg_id: user.tg_id, first_name: user.first_name, username: user.username }
+          }
+        });
+      }
+
       const token = await getValidAccessToken(user.tg_id, deps.store, deps.config, fetchImpl);
       const ssId = user.spreadsheet_id;
 
@@ -252,7 +258,7 @@ export function createRpcRoutes(deps: {
             connected: false,
             reauthRequired: true,
             error: e.message,
-            authUrl: makeOAuthStartUrl(user.tg_id, deps.config)
+            authUrl: makeOAuthStartUrl(tgUser.tg_id, deps.config)
           }
         });
       }

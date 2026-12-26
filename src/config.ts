@@ -16,6 +16,12 @@ export interface AppConfig {
 
 export function loadConfig(): AppConfig {
   const appBaseUrl = (process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  const envTurso = (process.env.TURSO_DATABASE_URL || '').trim();
+  const isVercel = Boolean(process.env.VERCEL);
+  if (!envTurso && isVercel) {
+    console.warn('[config] TURSO_DATABASE_URL not set on Vercel; falling back to ephemeral file:/tmp/smart-finance-os.db');
+  }
+  const tursoDatabaseUrl = envTurso || (isVercel ? 'file:/tmp/smart-finance-os.db' : 'file:./data/local.db');
   return {
     port: Number(process.env.PORT || 3000),
     appBaseUrl,
@@ -29,7 +35,7 @@ export function loadConfig(): AppConfig {
     tokenEncryptionKey:
       process.env.TOKEN_ENCRYPTION_KEY ||
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    tursoDatabaseUrl: process.env.TURSO_DATABASE_URL || 'file:./data/local.db',
+    tursoDatabaseUrl,
     tursoAuthToken: process.env.TURSO_AUTH_TOKEN || '',
     timezone: process.env.TZ || 'Asia/Ho_Chi_Minh'
   };

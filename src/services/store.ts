@@ -25,19 +25,35 @@ export interface UserRecord {
 export class UserStore {
   private client: Client;
   private initialized = false;
+  private dbMode: 'turso' | 'sqlite';
 
   constructor(url: string, authToken?: string) {
+    this.dbMode = url.startsWith('file:') ? 'sqlite' : 'turso';
     if (url.startsWith('file:')) {
       const filePath = url.slice('file:'.length);
       const dir = path.dirname(filePath);
       if (dir && dir !== '.') {
-        fs.mkdirSync(dir, { recursive: true });
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+        } catch {
+          // Ignore mkdir error on read-only FS; libSQL open will report if unwritable
+        }
       }
     }
     this.client = createClient({
       url,
       authToken: authToken || undefined
     });
+  }
+
+  async healthCheck(): Promise<{ ok: boolean; mode: 'turso' | 'sqlite'; error?: string }> {
+    try {
+      await this.init();
+      await this.client.execute('SELECT 1');
+      return { ok: true, mode: this.dbMode };
+    } catch (e) {
+      return { ok: false, mode: this.dbMode, error: (e as Error).message };
+    }
   }
 
   async init(): Promise<void> {

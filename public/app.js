@@ -37,8 +37,14 @@ async function rpc(action, payload = {}) {
     },
     body: JSON.stringify({ action, initData, ...payload })
   });
-  const json = await res.json();
-  if (!json.success) {
+  const rawText = await res.text();
+  let json = {};
+  try {
+    json = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    throw new Error(`HTTP ${res.status}: ${rawText.slice(0, 120)}`);
+  }
+  if (!res.ok || !json.success) {
     throw new Error(json.error || `RPC error ${res.status}`);
   }
   return json.data;
@@ -56,7 +62,24 @@ function renderAll() {
   if (!state.connected) {
     document.getElementById('app-view').classList.add('hidden');
     document.getElementById('onboarding-view').classList.remove('hidden');
-    document.getElementById('btn-connect-drive').href = state.authUrl || '#';
+    const btnConnect = document.getElementById('btn-connect-drive');
+    const btnRetry = document.getElementById('btn-retry-init');
+    btnRetry.classList.add('hidden');
+    if (state.authUrl) {
+      btnConnect.classList.remove('hidden');
+      btnConnect.disabled = false;
+      btnConnect.onclick = () => {
+        haptic('medium');
+        if (tg && typeof tg.openLink === 'function') {
+          tg.openLink(state.authUrl, { try_instant_view: false });
+        } else {
+          window.open(state.authUrl, '_blank', 'noopener');
+        }
+      };
+    } else {
+      btnConnect.disabled = true;
+      btnConnect.classList.add('hidden');
+    }
     document.getElementById('onboarding-msg').textContent = state.error || '';
     return;
   }
@@ -429,12 +452,27 @@ document.querySelectorAll('.conv-inp').forEach((inp) => {
   });
 });
 
-(async () => {
+async function initDashboard() {
+  const btnConnect = document.getElementById('btn-connect-drive');
+  const btnRetry = document.getElementById('btn-retry-init');
+  const msgEl = document.getElementById('onboarding-msg');
   try {
+    msgEl.textContent = 'Загрузка...';
     state = await rpc('get_dashboard');
     renderAll();
   } catch (err) {
+    document.getElementById('app-view').classList.add('hidden');
     document.getElementById('onboarding-view').classList.remove('hidden');
-    document.getElementById('onboarding-msg').textContent = `Откройте Mini App внутри Telegram (${err.message})`;
+    btnConnect.disabled = true;
+    btnConnect.classList.add('hidden');
+    btnRetry.classList.remove('hidden');
+    msgEl.textContent = `Ошибка подключения (${err.message}). Откройте Mini App внутри Telegram.`;
   }
-})();
+}
+
+document.getElementById('btn-retry-init').addEventListener('click', () => {
+  haptic('light');
+  initDashboard();
+});
+
+initDashboard();

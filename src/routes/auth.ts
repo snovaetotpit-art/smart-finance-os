@@ -16,6 +16,9 @@ export function createAuthRoutes(deps: {
   const fetchImpl = deps.fetchImpl || fetch;
 
   app.get('/google/start', async (c) => {
+    if (!deps.config.googleClientId || !deps.config.googleClientSecret) {
+      return c.html('<h3>Google OAuth не настроен на сервере (отсутствуют GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)</h3>', 500);
+    }
     const tgId = String(c.req.query('tg_id') || '').trim();
     const sig = String(c.req.query('sig') || '').trim();
     if (!tgId || !sig) {
@@ -25,10 +28,14 @@ export function createAuthRoutes(deps: {
     if (!constantTimeEqual(expected, sig)) {
       return c.html('<h3>Недействительная подпись ссылки</h3>', 403);
     }
-    const state = crypto.randomBytes(24).toString('hex');
-    await deps.store.saveOAuthState(state, tgId, 600);
-    const url = buildGoogleAuthUrl(state, deps.config);
-    return c.redirect(url, 302);
+    try {
+      const state = crypto.randomBytes(24).toString('hex');
+      await deps.store.saveOAuthState(state, tgId, 600);
+      const url = buildGoogleAuthUrl(state, deps.config);
+      return c.redirect(url, 302);
+    } catch (e) {
+      return c.html(`<h3>Ошибка инициализации OAuth: ${escHtml((e as Error).message)}</h3>`, 500);
+    }
   });
 
   app.get('/google/callback', async (c) => {

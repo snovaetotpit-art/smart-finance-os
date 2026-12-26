@@ -41,10 +41,14 @@
       <p class="text-sm text-slate-400 leading-relaxed">
         Ваши финансы хранятся <b>только в вашей приватной Google Таблице</b>. На нашем сервере нет ни сумм, ни транзакций.
       </p>
-      <a id="btn-connect-drive" href="#" target="_blank"
-         class="block w-full py-3.5 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition">
+      <button id="btn-connect-drive" type="button" disabled
+         class="block w-full py-3.5 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-sm transition">
         🔐 Подключить Google Диск
-      </a>
+      </button>
+      <button id="btn-retry-init" type="button"
+         class="hidden w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition">
+        🔄 Повторить
+      </button>
       <p id="onboarding-msg" class="text-xs text-slate-500"></p>
     </div>
   </section>
