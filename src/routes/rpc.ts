@@ -26,6 +26,16 @@ export function createRpcRoutes(deps: {
 
   app.get('/health', async (c) => {
     const dbHealth = await deps.store.healthCheck();
+    const rawUrl = deps.config.tursoDatabaseUrl || '';
+    let tursoHost = '';
+    if (rawUrl.startsWith('libsql://') || rawUrl.startsWith('https://')) {
+      try {
+        tursoHost = new URL(rawUrl.replace(/^libsql:\/\//, 'https://')).host;
+      } catch {
+        tursoHost = 'invalid-url';
+      }
+    }
+    const tok = deps.config.tursoAuthToken || '';
     return c.json({
       ok: dbHealth.ok,
       service: 'smart-finance-os',
@@ -33,6 +43,9 @@ export function createRpcRoutes(deps: {
       dbMode: dbHealth.mode,
       dbOk: dbHealth.ok,
       dbError: dbHealth.error,
+      tursoHost,
+      tursoTokenLen: tok.length,
+      tursoTokenJwtParts: tok ? tok.split('.').length : 0,
       googleOAuthConfigured: Boolean(deps.config.googleClientId && deps.config.googleClientSecret),
       ts: new Date().toISOString()
     });

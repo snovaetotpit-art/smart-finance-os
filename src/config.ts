@@ -36,7 +36,7 @@ export function loadConfig(): AppConfig {
       process.env.TOKEN_ENCRYPTION_KEY ||
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     tursoDatabaseUrl,
-    tursoAuthToken: process.env.TURSO_AUTH_TOKEN || '',
+    tursoAuthToken: (process.env.TURSO_AUTH_TOKEN || '').trim().replace(/^["']|["']$/g, ''),
     timezone: process.env.TZ || 'Asia/Ho_Chi_Minh'
   };
 }
