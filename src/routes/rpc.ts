@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import type { AppConfig } from '../config.js';
 import { validateTelegramInitData } from '../core/crypto.js';
@@ -36,6 +37,9 @@ export function createRpcRoutes(deps: {
       }
     }
     const tok = deps.config.tursoAuthToken || '';
+    const tursoTokenSha8 = tok
+      ? crypto.createHash('sha256').update(tok).digest('hex').slice(0, 8)
+      : '';
     return c.json({
       ok: dbHealth.ok,
       service: 'smart-finance-os',
@@ -46,6 +50,7 @@ export function createRpcRoutes(deps: {
       tursoHost,
       tursoTokenLen: tok.length,
       tursoTokenJwtParts: tok ? tok.split('.').length : 0,
+      tursoTokenSha8,
       googleOAuthConfigured: Boolean(deps.config.googleClientId && deps.config.googleClientSecret),
       ts: new Date().toISOString()
     });

@@ -40,8 +40,9 @@ export class UserStore {
         }
       }
     }
+    const clientUrl = url.startsWith('libsql://') ? url.replace(/^libsql:\/\//, 'https://') : url;
     this.client = createClient({
-      url,
+      url: clientUrl,
       authToken: authToken || undefined
     });
   }
